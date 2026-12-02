@@ -19,7 +19,7 @@ Projekt opiera się na analizie protokołu z [minlux/dymon](https://github.com/m
 | | |
 |---|---|
 | DYMO Connect na **iOS** | ✅ znajduje drukarkę i drukuje: etykiety tekstowe (54×101 mm) i z kodem kreskowym w trybie grafiki (28×89 mm) |
-| Prawdziwy LabelWriter 450 | ✅ przez libusb (macOS + USB passthrough w OrbStacku) |
+| Prawdziwy LabelWriter 450 | ✅ przez libusb: macOS + OrbStack oraz NAS QNAP ze stosem w Portainerze (`compose.yaml`) |
 | Linux `usblp` (`/dev/usb/lp0`) | ✅ testowany na symulowanym LW450; ten sam strumień komend co ścieżka libusb |
 | Protokół LW Wireless | ✅ sprawdzony na prawdziwym ruchu: DYMO Label (desktop) ↔ prawdziwy LabelWriter Wireless (z nagrań dymon) oraz DYMO Connect iOS ↔ dymo-ghost |
 | DYMO Connect na Androida | ❓ jeszcze nie testowany |
@@ -57,7 +57,13 @@ docker compose up -d && docker compose logs -f
 
 `network_mode: host` jest wymagany, bo multicast mDNS nie przechodzi przez NAT Dockera. Ustaw
 w `DYMOGHOST_SERIAL` dowolne stałe 6 znaków hex, żeby telefony rozpoznawały drukarkę po
-restartach. Budowanie obrazu z lokalnej kopii repo:
+restartach.
+
+Kontener znajduje drukarkę po identyfikatorze USB przez libusb, więc nie ma znaczenia, do
+którego portu USB jest wpięta, a przepięcie jej przy działającym kontenerze też jest w porządku.
+Dlatego kontener działa jako root, z dostępem do `/dev/bus/usb` hosta i do urządzeń USB
+(`device_cgroup_rules`). Wariant przypięty do urządzenia `usblp` hosta jest opisany w komentarzu
+na końcu `compose.yaml`. Budowanie obrazu z lokalnej kopii repo:
 `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
 ### Portainer (QNAP, Synology, dowolny host z Dockerem)
@@ -73,14 +79,13 @@ Nic nie trzeba zmieniać: `compose.yaml` działa jako stos Portainera.
    |---|---|---|
    | `DYMOGHOST_SERIAL` | `A1B2C3` | 6 znaków hex w nazwie `DYMOLWWxxxxxx`, ustaw na stałe |
    | `DYMOGHOST_ADVERTISE_IP` | `192.168.1.60` | adres hosta w LAN; zalecane na NAS-ach, które mają wiele interfejsów mostkowych |
-   | `DYMOGHOST_HOST_DEVICE` | `/dev/usb/lp1` | tylko jeśli drukarka na hoście nie jest `/dev/usb/lp0` |
+   | `DYMOGHOST_DEVICE` | `usb:0922:0021` | tylko do wskazania konkretnego modelu; domyślne `usb` bierze pierwszy LW450 / 450 Turbo / 450 Twin Turbo |
    | `DYMOGHOST_DEBUG` | `1` | log każdej komendy |
 
 4. *Deploy the stack* i sprawdź log kontenera.
 
-Host musi mieć sterownik `usblp` (`ls /dev/usb/lp*` z podłączoną drukarką), a sam NAS nie może
-udostępniać drukarki: wyłącz jego własne udostępnianie drukarek USB, bo inaczej zabierze
-urządzenie sterownikowi `usblp`.
+Działa dowolny port USB. Sam NAS nie może udostępniać drukarki: wyłącz jego własne
+udostępnianie drukarek USB, bo inaczej będzie walczył z dymo-ghost o urządzenie.
 
 ### macOS + OrbStack (drukarka na USB Maca)
 

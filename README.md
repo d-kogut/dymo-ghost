@@ -27,7 +27,7 @@ Built on the reverse-engineering work of [minlux/dymon](https://github.com/minlu
 | | |
 |---|---|
 | DYMO Connect for **iOS** | ✅ finds the printer and prints: text labels (54×101 mm) and barcode labels in graphics mode (28×89 mm) |
-| Real LabelWriter 450 | ✅ through libusb (macOS + OrbStack USB passthrough) |
+| Real LabelWriter 450 | ✅ through libusb: macOS + OrbStack, and a QNAP NAS with a Portainer stack (`compose.yaml`) |
 | Linux `usblp` (`/dev/usb/lp0`) | ✅ tested against a simulated LW450; same command stream as the libusb path |
 | LW Wireless protocol | ✅ tested on real traffic: DYMO Label desktop ↔ real LabelWriter Wireless (from dymon's captures) and DYMO Connect for iOS ↔ dymo-ghost |
 | DYMO Connect for Android | ❓ not tested yet |
@@ -65,7 +65,12 @@ docker compose up -d && docker compose logs -f
 
 `network_mode: host` is required: mDNS multicast doesn't cross Docker's NAT. Set
 `DYMOGHOST_SERIAL` to any fixed 6 hex digits, so phones keep recognising the printer after
-restarts. To build the image from a clone instead:
+restarts.
+
+The container finds the printer by its USB id through libusb, so it doesn't matter which USB
+port it is plugged into, and it can be re-plugged while the container runs. For that it runs
+as root with the host's `/dev/bus/usb` and access to USB devices (`device_cgroup_rules`). To
+tie it to the host's usblp device node instead, see the comment at the end of `compose.yaml`. To build the image from a clone instead:
 `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
 ### Portainer (QNAP, Synology, any Docker host)
@@ -81,14 +86,13 @@ No changes needed: `compose.yaml` works as a Portainer stack.
    |---|---|---|
    | `DYMOGHOST_SERIAL` | `A1B2C3` | 6 hex digits of the `DYMOLWWxxxxxx` name, keep it fixed |
    | `DYMOGHOST_ADVERTISE_IP` | `192.168.1.60` | the host's LAN IP; recommended on NASes, which have many bridge interfaces |
-   | `DYMOGHOST_HOST_DEVICE` | `/dev/usb/lp1` | only if the printer isn't `/dev/usb/lp0` on the host |
+   | `DYMOGHOST_DEVICE` | `usb:0922:0021` | only to pick an exact model; default `usb` takes the first LW450 / 450 Turbo / 450 Twin Turbo |
    | `DYMOGHOST_DEBUG` | `1` | log every command |
 
 4. *Deploy the stack*, then check the container log.
 
-The host must have the `usblp` driver (`ls /dev/usb/lp*` with the printer plugged in) and the
-NAS itself must not share the printer: turn off its own USB printer sharing, otherwise it takes
-the device away from `usblp`.
+Any USB port works. The NAS itself must not share the printer: turn off its own USB printer
+sharing, otherwise it competes for the device.
 
 ### macOS + OrbStack (printer on the Mac's USB)
 
