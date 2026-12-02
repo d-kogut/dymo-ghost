@@ -57,7 +57,30 @@ docker compose up -d && docker compose logs -f
 
 `network_mode: host` jest wymagany, bo multicast mDNS nie przechodzi przez NAT Dockera. Ustaw
 w `DYMOGHOST_SERIAL` dowolne stałe 6 znaków hex, żeby telefony rozpoznawały drukarkę po
-restartach. W sklonowanym repo `docker compose build` zbuduje obraz lokalnie.
+restartach. Budowanie obrazu z lokalnej kopii repo:
+`docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
+
+### Portainer (QNAP, Synology, dowolny host z Dockerem)
+
+Nic nie trzeba zmieniać: `compose.yaml` działa jako stos Portainera.
+
+1. *Stacks → Add stack*, nazwa `dymo-ghost`.
+2. Albo *Repository*: URL `https://github.com/d-kogut/dymo-ghost`, referencja `refs/heads/main`,
+   ścieżka `compose.yaml`, albo *Web editor*: wklej [`compose.yaml`](compose.yaml).
+3. *Environment variables*:
+
+   | Zmienna | Przykład | |
+   |---|---|---|
+   | `DYMOGHOST_SERIAL` | `A1B2C3` | 6 znaków hex w nazwie `DYMOLWWxxxxxx`, ustaw na stałe |
+   | `DYMOGHOST_ADVERTISE_IP` | `192.168.1.60` | adres hosta w LAN; zalecane na NAS-ach, które mają wiele interfejsów mostkowych |
+   | `DYMOGHOST_HOST_DEVICE` | `/dev/usb/lp1` | tylko jeśli drukarka na hoście nie jest `/dev/usb/lp0` |
+   | `DYMOGHOST_DEBUG` | `1` | log każdej komendy |
+
+4. *Deploy the stack* i sprawdź log kontenera.
+
+Host musi mieć sterownik `usblp` (`ls /dev/usb/lp*` z podłączoną drukarką), a sam NAS nie może
+udostępniać drukarki: wyłącz jego własne udostępnianie drukarek USB, bo inaczej zabierze
+urządzenie sterownikowi `usblp`.
 
 ### macOS + OrbStack (drukarka na USB Maca)
 

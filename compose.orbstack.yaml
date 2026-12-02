@@ -8,7 +8,6 @@
 services:
   dymo-ghost:
     image: ghcr.io/d-kogut/dymo-ghost:latest
-    build: .
     container_name: dymo-ghost
     restart: unless-stopped
     ports:

@@ -1,0 +1,6 @@
+# Overlay to build the image from this checkout instead of pulling it:
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+#   docker compose -f compose.orbstack.yaml -f compose.build.yaml up -d --build
+services:
+  dymo-ghost:
+    build: .

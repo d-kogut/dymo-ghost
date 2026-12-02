@@ -1,29 +1,24 @@
-# dymo-ghost on Linux (Raspberry Pi, server, Proxmox LXC) with a LabelWriter 450 on USB.
+# dymo-ghost on Linux (Raspberry Pi, server, NAS, Proxmox LXC) with a LabelWriter 450 on USB.
 #
 #   docker compose up -d && docker compose logs -f
 #
-# Only this file is needed: the image comes from GHCR (amd64, arm64, arm/v7).
-# In a clone of the repository `docker compose build` builds it locally instead.
+# Works as-is as a Portainer stack (web editor or Git repository): set the variables below
+# under "Environment variables". The image comes from GHCR (amd64, arm64, arm/v7).
+# Build locally instead: docker compose -f compose.yaml -f compose.build.yaml up -d --build
 services:
   dymo-ghost:
-    image: ghcr.io/d-kogut/dymo-ghost:latest
-    build: .
+    image: ghcr.io/d-kogut/dymo-ghost:${DYMOGHOST_TAG:-latest}
     container_name: dymo-ghost
     restart: unless-stopped
     # mDNS (multicast 224.0.0.251:5353) does not cross Docker's NAT bridge
     network_mode: host
     devices:
-      # usblp device; or /dev/dymo450 with contrib/99-dymo-lw450.rules
-      - /dev/usb/lp0:/dev/usb/lp0
+      # printer on the host (usblp); /dev/dymo450 with contrib/99-dymo-lw450.rules
+      - ${DYMOGHOST_HOST_DEVICE:-/dev/usb/lp0}:/dev/usb/lp0
     environment:
       DYMOGHOST_DEVICE: /dev/usb/lp0
       # fixed DYMOLWWxxxxxx name (any 6 hex digits), so phones keep recognising the printer
-      DYMOGHOST_SERIAL: "0A1B2C"
-      # DYMOGHOST_DEBUG: "1"
-      # DYMOGHOST_DUMP_DIR: /data/dumps   # raw TCP streams for analysis
-      # DYMOGHOST_PBM_DIR: /data/labels   # copy of every label as PBM
-    # volumes:                            # for dumps/labels; the directory must be writable for uid 999
-    #   - ./data:/data
-    #
-    # No /dev/usb/lp0 (no usblp driver)? Use libusb instead:
-    #   devices: ["/dev/bus/usb:/dev/bus/usb"], user: root, DYMOGHOST_DEVICE: usb
+      DYMOGHOST_SERIAL: ${DYMOGHOST_SERIAL:-0A1B2C}
+      # LAN IP to announce; set it on hosts with many network bridges (NAS, Docker hosts)
+      DYMOGHOST_ADVERTISE_IP: ${DYMOGHOST_ADVERTISE_IP:-}
+      DYMOGHOST_DEBUG: ${DYMOGHOST_DEBUG:-0}
