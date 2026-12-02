@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=84"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dymo-ghost"
+version = "0.1.0"
+description = "Make a USB DYMO LabelWriter 450 show up as a LabelWriter Wireless for the DYMO Connect mobile app"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md"]
+requires-python = ">=3.11"
+authors = [{ name = "Dawid K" }]
+keywords = ["dymo", "labelwriter", "label printer", "mdns", "bonjour", "emulator", "raspberry-pi"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: No Input/Output (Daemon)",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Printing",
+]
+dependencies = [
+    "zeroconf>=0.154",
+    "pyusb>=1.3.1",
+]
+
+[project.scripts]
+dymo-ghost = "dymoghost.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/d-kogut/dymo-ghost"
+Issues = "https://github.com/d-kogut/dymo-ghost/issues"
+
+[tool.setuptools]
+packages = ["dymoghost"]

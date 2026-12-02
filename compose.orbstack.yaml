@@ -1,0 +1,21 @@
+# dymo-ghost on macOS with OrbStack, LabelWriter 450 on the Mac's USB.
+#
+#   orbctl usb attach <ID of "DYMO LabelWriter 450" from `orbctl usb list`>
+#   docker compose -f compose.orbstack.yaml up -d
+#   contrib/macos-advertise.sh          # Bonjour from macOS: multicast doesn't leave OrbStack's VM
+#
+# OrbStack's kernel has no usblp driver, so the container talks libusb via /dev/bus/usb.
+services:
+  dymo-ghost:
+    image: ghcr.io/d-kogut/dymo-ghost:latest
+    build: .
+    container_name: dymo-ghost
+    restart: unless-stopped
+    ports:
+      - "9100:9100"   # OrbStack forwards it to the Mac's LAN IP (docker.expose_ports_to_lan)
+    devices:
+      - /dev/bus/usb:/dev/bus/usb
+    user: root        # usbfs nodes are root-only; re-create the container after re-attaching the printer
+    command: ["--device", "usb:0922:0020", "--no-mdns", "--dump-raw", "/data/dumps", "--pbm-dir", "/data/labels"]
+    volumes:
+      - ./data:/data

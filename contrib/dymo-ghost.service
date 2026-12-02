@@ -1,0 +1,22 @@
+[Unit]
+Description=DYMO LabelWriter Wireless emulator (USB LabelWriter 450)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dymoghost
+Group=lp
+WorkingDirectory=/opt/dymo-ghost
+ExecStart=/opt/dymo-ghost/.venv/bin/python -m dymoghost --device /dev/usb/lp0
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# for --dump-raw / --pbm-dir:
+# ReadWritePaths=/var/lib/dymo-ghost
+
+[Install]
+WantedBy=multi-user.target

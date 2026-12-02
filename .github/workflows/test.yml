@@ -1,0 +1,39 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.15"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build dymon_pbm (reference LabelWriter Wireless client)
+        run: |
+          cmake -S third_party/dymon -B build/dymon
+          cmake --build build/dymon --target dymon_pbm --parallel
+      - name: Unit and end-to-end tests
+        run: python -m unittest discover -s tests -v
+        env:
+          DYMON_PBM: build/dymon/dymon_pbm
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t dymo-ghost:ci .
+      - name: Smoke test
+        run: docker run --rm dymo-ghost:ci --version

@@ -1,0 +1,4 @@
+# /etc/udev/rules.d/99-dymo-lw450.rules
+# Stable device name for the LabelWriter 450 behind usblp: /dev/dymo450 -> /dev/usb/lpN
+# PIDs (LW450 Technical Reference): 0020 LW450, 0021 450 Turbo, 0022 450 Twin Turbo
+SUBSYSTEM=="usbmisc", KERNEL=="lp[0-9]*", ATTRS{idVendor}=="0922", ATTRS{idProduct}=="002[012]", SYMLINK+="dymo450", GROUP="lp", MODE="0660"
