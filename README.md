@@ -215,8 +215,9 @@ status 5 ("lock not granted").
 
 ## Limitations
 
-- `ESC V` (version) and `ESC U` (NFC SKU, LW550 only) get no reply, because their LWW format
-  is unknown. DYMO Connect for iOS doesn't use them.
+- `ESC V` (version) is answered in the LW550 format with firmware version 0. DYMO Connect for
+  macOS asks for it before every job (without an answer it waits ~27 s), and with version 0 its
+  driver keeps raster compression off. `ESC U` (NFC SKU, LW550 only) gets no reply.
 - 1 bpp only, max. 672 dots wide (56 mm head, same as the LWW).
 - No printer web page (port 80), no access-point mode.
 

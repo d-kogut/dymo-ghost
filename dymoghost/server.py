@@ -293,8 +293,12 @@ class Session:
         self.labels_printed = 0
         self._release_lock()
 
+    def _cmd_version(self, cmd: Command) -> None:
+        log.debug("[%s] -> version %s", self.peer, st.VERSION_REPLY)
+        self._send(st.VERSION_REPLY)
+
     def _cmd_unsupported_query(self, cmd: Command) -> None:
-        # ESC V / ESC U exist on the LW550; reply format for the LWW is unknown.
+        # ESC U (NFC label SKU) exists only on the LW550; its LWW reply format is unknown.
         log.warning("[%s] %s requested - not implemented, no reply sent (please share --dump-raw output)",
                     self.peer, cmd.describe())
 
@@ -319,7 +323,7 @@ _HANDLER_NAMES = {
     "G": "feed",
     "E": "feed",
     "Q": "job_end",
-    "V": "unsupported_query",
+    "V": "version",
     "U": "unsupported_query",
     "T": "ignore",
     "o": "ignore",

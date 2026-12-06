@@ -61,6 +61,14 @@ class EngineState:
         return cls(reachable=False, paper=False, top_of_form=False, error=True)
 
 
+# Reply to ESC V, in the LW550 layout (Technical Reference, "ESC V"): hardware version
+# (16 bytes), firmware version (16 bytes: "FWAP" + major + minor + release MMYY) and the
+# USB product id (2 bytes). The macOS DYMO filter (raster2dymolw) asks for it before every
+# job and, with no answer, waits ~27 s. It reads this firmware version as 0 and therefore
+# keeps raster compression off ("compression is not supported"), which the parser relies on.
+VERSION_REPLY = b"dymo-ghost".ljust(16, b"\0") + b"FWAP" + b"0000" + b"0000" + b"0000" + b"\0\0"
+
+
 def build_status(print_status: int, job_id: int, label_index: int, engine: EngineState) -> bytes:
     s = bytearray(STATUS_LEN)
     if print_status != PRINT_LOCK_NOT_GRANTED and (not engine.reachable or engine.error or engine.jam):

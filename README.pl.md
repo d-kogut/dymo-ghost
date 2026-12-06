@@ -210,8 +210,9 @@ Blokada działa jak w LWW/550: gdy jeden klient drukuje, `ESC A 1` od drugiego d
 
 ## Ograniczenia
 
-- `ESC V` (wersja) i `ESC U` (SKU z NFC, tylko LW550) nie dostają odpowiedzi, bo ich format dla
-  LWW jest nieznany. DYMO Connect na iOS ich nie używa.
+- `ESC V` (wersja) dostaje odpowiedź w formacie LW550 z wersją firmware 0. DYMO Connect na macOS
+  pyta o nią przed każdym wydrukiem (bez odpowiedzi czeka ~27 s), a przy wersji 0 jego sterownik
+  nie włącza kompresji danych. `ESC U` (SKU z NFC, tylko LW550) nie dostaje odpowiedzi.
 - Tylko 1 bpp, maks. 672 kropki szerokości (głowica 56 mm, jak w LWW).
 - Brak strony WWW drukarki (port 80) i trybu punktu dostępowego.
 

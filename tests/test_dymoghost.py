@@ -373,6 +373,18 @@ class EmulatorEndToEndTests(unittest.TestCase):
         self.wait_for(lambda: self.sim.decoder.commands[-1][0] == "E")
         self.assertIn(("L", (3058).to_bytes(2, "big")), self.sim.decoder.commands)
 
+    def test_version_reply_for_macos_driver(self):
+        # macOS DYMO Connect asks ESC V before every job and waits ~27 s without an answer
+        port = self.start_server()
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+            s.sendall(b"\x1bV")
+            reply = b""
+            while len(reply) < 34:
+                reply += s.recv(64)
+        self.assertEqual(len(reply), 34)
+        self.assertEqual(reply[16:20], b"FWAP")
+        self.assertEqual(reply[20:32], b"0" * 12)  # firmware 0: the filter keeps compression off
+
     def test_second_client_waits_for_lock(self):
         port = self.start_server()
         a = socket.create_connection(("127.0.0.1", port))
