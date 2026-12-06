@@ -26,6 +26,7 @@ from dymoghost import status as st  # noqa: E402
 from dymoghost.backends import (  # noqa: E402
     BackendError,
     JobSettings,
+    LibusbTransport,
     Lw450Backend,
     Transport,
     lw450_backend,
@@ -34,6 +35,14 @@ from dymoghost.backends import (  # noqa: E402
 )
 from dymoghost.protocol import StreamParser  # noqa: E402
 from dymoghost.server import LwwServer, ServerContext  # noqa: E402
+
+try:
+    import usb.backend.libusb1  # noqa: F401
+    import usb.core  # noqa: F401
+
+    HAVE_PYUSB = True
+except ImportError:
+    HAVE_PYUSB = False
 
 FIX = ROOT / "tests" / "fixtures"
 DYMON_DOC = ROOT / "third_party" / "dymon" / "doc"
@@ -231,6 +240,40 @@ class Lw450UsbUsageTests(unittest.TestCase):
         backend = Lw450Backend(t)
         t.replies.append(b"\x03\x23")  # stale "ready" + current "no paper"
         self.assertFalse(backend.query_status().paper)
+
+
+@unittest.skipUnless(HAVE_PYUSB, "pyusb not installed")
+class LibusbHotplugTests(unittest.TestCase):
+    """A printer switched off and on must be found again without restarting the process."""
+
+    def test_each_open_scans_the_bus_with_a_new_libusb_context(self):
+        from unittest import mock
+
+        created = []
+
+        class FakeLibUSB:
+            def __init__(self, lib):
+                self.lib = lib
+                created.append(self)
+
+        shared = FakeLibUSB("libusb-1.0")
+        created.clear()
+        used = []
+
+        def fake_find(**kw):
+            used.append(kw["backend"])
+            return None  # printer not on the bus right now
+
+        with mock.patch("usb.backend.libusb1.get_backend", return_value=shared), mock.patch(
+            "usb.core.find", side_effect=fake_find
+        ):
+            transport = LibusbTransport()
+            for _ in range(2):
+                with self.assertRaises(BackendError):
+                    transport.open()
+        self.assertEqual(len(created), 2)  # one new context per open
+        self.assertIsNot(used[0], used[1])
+        self.assertNotIn(shared, used)  # never the process-wide context with a stale device list
 
 
 class EmulatorEndToEndTests(unittest.TestCase):

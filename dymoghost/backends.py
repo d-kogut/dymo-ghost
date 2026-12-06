@@ -189,7 +189,13 @@ class LibusbTransport(Transport):
     """Direct USB access through libusb (pyusb) - no usblp driver needed.
 
     Used where /dev/usb/lpN doesn't exist, e.g. OrbStack USB passthrough
-    (only /dev/bus/usb is available there).
+    (only /dev/bus/usb is available there), and to find the printer by its USB id
+    on whatever port it is plugged into.
+
+    Every open() starts a new libusb context, which scans the bus from scratch.
+    libusb's own device list only learns about re-plugged devices from udev or
+    netlink hotplug events, and those don't reach a container: with one shared
+    context a printer that was switched off and on was never found again.
     """
 
     LW450_PIDS = (0x0020, 0x0021, 0x0022)  # 450, 450 Turbo, 450 Twin Turbo
@@ -202,6 +208,17 @@ class LibusbTransport(Transport):
         self._intf = None
         self._ep_out = None
         self._ep_in = None
+        self._backend = None  # libusb context of the open device
+
+    @staticmethod
+    def _fresh_backend():
+        """A pyusb libusb1 backend with its own libusb context (= a new bus scan)."""
+        import usb.backend.libusb1 as libusb1
+
+        shared = libusb1.get_backend()
+        if shared is None:
+            return None
+        return type(shared)(shared.lib)  # pyusb's _LibUSB(lib): libusb_init() on a new context
 
     def open(self) -> None:
         try:
@@ -210,10 +227,16 @@ class LibusbTransport(Transport):
         except ImportError as e:
             raise BackendError("pyusb is not installed (pip install pyusb, apt install libusb-1.0-0)") from e
         try:
+            backend = self._fresh_backend()
+            if backend is None:
+                raise usb.core.NoBackendError("No backend available")
             if self.pid:
-                dev = usb.core.find(idVendor=self.vid, idProduct=self.pid)
+                dev = usb.core.find(idVendor=self.vid, idProduct=self.pid, backend=backend)
             else:
-                dev = usb.core.find(custom_match=lambda d: d.idVendor == self.vid and d.idProduct in self.LW450_PIDS)
+                dev = usb.core.find(
+                    custom_match=lambda d: d.idVendor == self.vid and d.idProduct in self.LW450_PIDS,
+                    backend=backend,
+                )
             if dev is None:
                 raise BackendError(f"no USB device {self.name} found")
             try:
@@ -233,7 +256,7 @@ class LibusbTransport(Transport):
             self._ep_in = usb.util.find_descriptor(intf, custom_match=lambda e: direction(e.bEndpointAddress) == usb.util.ENDPOINT_IN)
             if self._ep_out is None:
                 raise BackendError("printer interface has no bulk OUT endpoint")
-            self._dev, self._intf = dev, intf
+            self._dev, self._intf, self._backend = dev, intf, backend
         except usb.core.NoBackendError as e:
             raise BackendError("libusb not found (apt install libusb-1.0-0 / brew install libusb)") from e
         except usb.core.USBError as e:
@@ -249,6 +272,7 @@ class LibusbTransport(Transport):
                 pass
             usb.util.dispose_resources(self._dev)
             self._dev = None
+            self._backend = None  # libusb_exit() of its context when collected
 
     def write(self, data: bytes, timeout: float | None = None) -> None:
         import usb.core
