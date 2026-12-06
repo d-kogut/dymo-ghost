@@ -179,7 +179,7 @@ class FakeTransport(Transport):
     name = "fake"
 
     def __init__(self):
-        self.calls, self.replies, self.fail_next_write = [], [], False
+        self.calls, self.replies, self.fail_next_write, self.fail_errno = [], [], False, None
 
     def open(self):
         self.calls.append("open")
@@ -191,7 +191,7 @@ class FakeTransport(Transport):
         self.calls.append(("write", bytes(data)))
         if self.fail_next_write:
             self.fail_next_write = False
-            raise BackendError("USB write failed: no device")
+            raise BackendError("USB write failed", self.fail_errno)
 
     def read(self, size, timeout):
         self.calls.append(("read", size))
@@ -234,6 +234,36 @@ class Lw450UsbUsageTests(unittest.TestCase):
         self.assertTrue(backend.query_status().reachable)  # plugged in again
         self.assertEqual(t.calls.count("open"), 2)
         self.assertEqual(t.calls.count("close"), 1)
+
+    def test_power_cycled_printer_is_reopened_within_the_same_poll(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        t.replies.append(b"\x03")
+        backend.query_status()
+        t.fail_next_write, t.fail_errno = True, 19  # ENODEV: stale handle after a power cycle
+        t.replies.append(b"\x03")
+        state = backend.query_status()
+        self.assertTrue(state.reachable and state.paper)  # the client never sees an error
+        self.assertEqual(t.calls.count("open"), 2)
+
+    def test_hung_printer_timeout_is_not_retried(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        t.replies.append(b"\x03")
+        backend.query_status()
+        t.fail_next_write, t.fail_errno = True, 110  # ETIMEDOUT: printer not accepting data
+        self.assertFalse(backend.query_status().reachable)
+        self.assertEqual(t.calls.count("open"), 1)  # no second, equally slow attempt
+
+    def test_job_after_power_cycle_starts_on_the_new_device(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        t.replies.append(b"\x03")
+        backend.query_status()
+        t.fail_next_write, t.fail_errno = True, 19
+        backend.begin_job(JobSettings())  # must not raise
+        self.assertEqual(t.calls.count("open"), 2)
+        self.assertEqual(t.calls[-1][0], "write")
 
     def test_late_reply_newest_byte_wins(self):
         t = FakeTransport()

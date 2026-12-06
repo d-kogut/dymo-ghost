@@ -8,6 +8,7 @@ end, and a 1-byte ESC A status read through the usblp device.
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import select
@@ -25,7 +26,14 @@ LW450_MAX_BYTES_PER_LINE = 84  # 672 dots print head
 
 
 class BackendError(Exception):
-    pass
+    def __init__(self, message: str, errno_: int | None = None) -> None:
+        super().__init__(message)
+        self.errno = errno_
+
+
+def device_gone(e: BackendError) -> bool:
+    """The handle points at a device that was unplugged or switched off and on."""
+    return e.errno in (errno.ENODEV, errno.ENOENT)
 
 
 @dataclass
@@ -158,7 +166,7 @@ class UsblpTransport(Transport):
         try:
             self._fd = os.open(self.path, os.O_RDWR)
         except OSError as e:
-            raise BackendError(f"cannot open {self.path}: {e.strerror}") from e
+            raise BackendError(f"cannot open {self.path}: {e.strerror}", e.errno) from e
 
     def close(self) -> None:
         if self._fd is not None:
@@ -174,7 +182,7 @@ class UsblpTransport(Transport):
                 n = os.write(self._fd, view)
                 view = view[n:]
         except (OSError, TypeError) as e:
-            raise BackendError(f"write to {self.path} failed: {e}") from e
+            raise BackendError(f"write to {self.path} failed: {e}", getattr(e, "errno", None)) from e
 
     def read(self, size: int, timeout: float) -> bytes:
         try:
@@ -182,7 +190,7 @@ class UsblpTransport(Transport):
                 return b""
             return os.read(self._fd, size)
         except (OSError, TypeError) as e:
-            raise BackendError(f"read from {self.path} failed: {e}") from e
+            raise BackendError(f"read from {self.path} failed: {e}", getattr(e, "errno", None)) from e
 
 
 class LibusbTransport(Transport):
@@ -260,7 +268,7 @@ class LibusbTransport(Transport):
         except usb.core.NoBackendError as e:
             raise BackendError("libusb not found (apt install libusb-1.0-0 / brew install libusb)") from e
         except usb.core.USBError as e:
-            raise BackendError(f"cannot open {self.name}: {e}") from e
+            raise BackendError(f"cannot open {self.name}: {e}", e.errno) from e
 
     def close(self) -> None:
         if self._dev is not None:
@@ -283,7 +291,7 @@ class LibusbTransport(Transport):
             # default is generous: the printer throttles bulk OUT while it prints
             self._ep_out.write(data, timeout=60_000 if timeout is None else max(1, int(timeout * 1000)))
         except usb.core.USBError as e:
-            raise BackendError(f"USB write failed: {e}") from e
+            raise BackendError(f"USB write failed: {e}", e.errno) from e
 
     def read(self, size: int, timeout: float) -> bytes:
         import usb.core
@@ -297,7 +305,7 @@ class LibusbTransport(Transport):
         except usb.core.USBError as e:
             if e.errno == 110:  # ETIMEDOUT on some libusb versions
                 return b""
-            raise BackendError(f"USB read failed: {e}") from e
+            raise BackendError(f"USB read failed: {e}", e.errno) from e
 
 
 def make_transport(device: str) -> Transport:
@@ -341,16 +349,22 @@ class Lw450Backend(Backend):
                 pass
             self._open = False
 
-    def _write(self, data: bytes, timeout: float | None = None) -> None:
-        self._ensure_open()
-        try:
-            self.transport.write(data, timeout)
-        except BackendError:
-            self._drop()
-            raise
+    def _write(self, data: bytes, timeout: float | None = None, reopen_if_gone: bool = False) -> None:
+        while True:
+            self._ensure_open()
+            try:
+                self.transport.write(data, timeout)
+                return
+            except BackendError as e:
+                self._drop()
+                if not (reopen_if_gone and device_gone(e)):
+                    raise
+                reopen_if_gone = False  # once
+                log.info("LW450 was switched off/on or re-plugged - opening it again")
 
     def begin_job(self, settings: JobSettings) -> None:
-        self._write(encode_lw450_job_header(settings))
+        # a job starts from a clean state, so a stale handle is simply replaced
+        self._write(encode_lw450_job_header(settings), reopen_if_gone=True)
 
     def print_label(self, label: Label) -> None:
         self._write(encode_lw450_label(label))
@@ -365,21 +379,28 @@ class Lw450Backend(Backend):
         self._drop()
 
     def query_status(self) -> EngineState:
-        try:
-            self._ensure_open()
-        except BackendError as e:
-            log.warning("%s", e)
-            return EngineState.unreachable()
-        try:
-            # Short timeouts: clients (DYMO Connect) drop a printer whose status reply is
-            # slow. No "drain" read before ESC A: a reply that came late is read by the
-            # next query instead, so the newest byte of what arrives is the answer.
-            self.transport.write(b"\x1bA", timeout=self.status_timeout)
-            b = self.transport.read(64, self.status_timeout)
-        except BackendError as e:
-            log.warning("LW450 status query failed: %s", e)
-            self._drop()
-            return EngineState.unreachable()
+        for attempt in (1, 2):
+            try:
+                self._ensure_open()
+            except BackendError as e:
+                log.warning("%s", e)
+                return EngineState.unreachable()
+            try:
+                # Short timeouts: clients (DYMO Connect) drop a printer whose status reply
+                # is slow. No "drain" read before ESC A: a reply that came late is read by
+                # the next query instead, so the newest byte of what arrives is the answer.
+                self.transport.write(b"\x1bA", timeout=self.status_timeout)
+                b = self.transport.read(64, self.status_timeout)
+                break
+            except BackendError as e:
+                self._drop()
+                if attempt == 1 and device_gone(e):
+                    # stale handle after a power cycle: open the new device and ask again;
+                    # a hung printer (timeout) is reported at once instead
+                    log.info("LW450 was switched off/on or re-plugged - opening it again")
+                    continue
+                log.warning("LW450 status query failed: %s", e)
+                return EngineState.unreachable()
         if not b:
             if not self._status_timeout_warned:
                 log.warning("LW450 did not answer ESC A within %.1fs - assuming ready", self.status_timeout)
