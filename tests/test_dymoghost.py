@@ -24,7 +24,10 @@ from lw450_sim import Lw450Decoder, Lw450Simulator  # noqa: E402
 
 from dymoghost import status as st  # noqa: E402
 from dymoghost.backends import (  # noqa: E402
+    BackendError,
     JobSettings,
+    Lw450Backend,
+    Transport,
     lw450_backend,
     encode_lw450_job_header,
     encode_lw450_label,
@@ -159,6 +162,75 @@ class Lw450EncodingTests(unittest.TestCase):
         self.assertEqual(lw450_L(0), (3058).to_bytes(2, "big"))  # DYMO Connect iOS: 0 = normal labels
         self.assertEqual(lw450_L(None), (3058).to_bytes(2, "big"))  # always reset stale printer state
         self.assertEqual(lw450_L(0xFFFF), b"\xff\xff")  # continuous
+
+
+class FakeTransport(Transport):
+    """Records USB calls; answers ESC A with the queued status bytes."""
+
+    name = "fake"
+
+    def __init__(self):
+        self.calls, self.replies, self.fail_next_write = [], [], False
+
+    def open(self):
+        self.calls.append("open")
+
+    def close(self):
+        self.calls.append("close")
+
+    def write(self, data, timeout=None):
+        self.calls.append(("write", bytes(data)))
+        if self.fail_next_write:
+            self.fail_next_write = False
+            raise BackendError("USB write failed: no device")
+
+    def read(self, size, timeout):
+        self.calls.append(("read", size))
+        return self.replies.pop(0) if self.replies else b""
+
+
+class Lw450UsbUsageTests(unittest.TestCase):
+    """The LW450 hung twice under per-poll open/close plus a cancelled drain read."""
+
+    def test_polling_keeps_device_open_and_never_reads_before_asking(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        for _ in range(5):
+            t.replies.append(b"\x03")
+            self.assertTrue(backend.query_status().paper)
+        self.assertEqual(t.calls.count("open"), 1)
+        self.assertNotIn("close", t.calls)
+        polls = t.calls[1:]
+        self.assertEqual(polls[0::2], [("write", b"\x1bA")] * 5)  # every poll starts with ESC A
+
+    def test_jobs_do_not_close_the_device(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        backend.begin_job(JobSettings())
+        backend.feed(short=False)
+        backend.end_job()
+        t.replies.append(b"\x03")
+        backend.query_status()
+        self.assertEqual(t.calls.count("open"), 1)
+        self.assertNotIn("close", t.calls)
+
+    def test_error_drops_handle_and_next_call_reopens(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        t.replies.append(b"\x03")
+        backend.query_status()
+        t.fail_next_write = True
+        self.assertFalse(backend.query_status().reachable)  # e.g. printer unplugged
+        t.replies.append(b"\x03")
+        self.assertTrue(backend.query_status().reachable)  # plugged in again
+        self.assertEqual(t.calls.count("open"), 2)
+        self.assertEqual(t.calls.count("close"), 1)
+
+    def test_late_reply_newest_byte_wins(self):
+        t = FakeTransport()
+        backend = Lw450Backend(t)
+        t.replies.append(b"\x03\x23")  # stale "ready" + current "no paper"
+        self.assertFalse(backend.query_status().paper)
 
 
 class EmulatorEndToEndTests(unittest.TestCase):

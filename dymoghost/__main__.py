@@ -115,6 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         if not ctx.arbiter.acquire(object(), timeout=5.0):
             log.warning("printer still in use after 5s, exiting anyway")
         server.server_close()
+        backend.close()
     return 0
 
 

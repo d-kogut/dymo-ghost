@@ -64,6 +64,9 @@ class Backend:
     def query_status(self) -> EngineState:
         raise NotImplementedError
 
+    def close(self) -> None:
+        """Release the device for good (process shutdown)."""
+
 
 # --- LabelWriter 450 encoding --------------------------------------------------
 
@@ -284,7 +287,15 @@ def make_transport(device: str) -> Transport:
 
 
 class Lw450Backend(Backend):
-    """LabelWriter 450 over a USB transport (usblp device or libusb)."""
+    """LabelWriter 450 over a USB transport (usblp device or libusb).
+
+    The device stays open between jobs and status queries, and a status query is
+    one ESC A plus one read. DYMO Connect polls the status about every 30 s per phone;
+    opening, claiming and releasing the device and cancelling a "drain" read on each
+    poll (what dymon never does) is the pattern a LW450 hung under twice, after about
+    an hour of idle polling. On any USB error the handle is dropped and opened again
+    on the next call, so unplugging and re-plugging the printer still works.
+    """
 
     def __init__(self, transport: Transport, status_timeout: float = 1.0) -> None:
         self.transport = transport
@@ -293,58 +304,67 @@ class Lw450Backend(Backend):
         self._open = False
         self._status_timeout_warned = False
 
-    def begin_job(self, settings: JobSettings) -> None:
+    def _ensure_open(self) -> None:
         if not self._open:
             self.transport.open()
             self._open = True
-        self.transport.write(encode_lw450_job_header(settings))
 
-    def print_label(self, label: Label) -> None:
-        self._require_open()
-        self.transport.write(encode_lw450_label(label))
-
-    def feed(self, short: bool) -> None:
-        self._require_open()
-        self.transport.write(b"\x1bG" if short else b"\x1bE")
-
-    def end_job(self) -> None:
+    def _drop(self) -> None:
         if self._open:
-            self.transport.close()
+            try:
+                self.transport.close()
+            except Exception:  # the device may already be gone
+                pass
             self._open = False
 
-    def _require_open(self) -> None:
-        if not self._open:
-            raise BackendError("device not open")
+    def _write(self, data: bytes, timeout: float | None = None) -> None:
+        self._ensure_open()
+        try:
+            self.transport.write(data, timeout)
+        except BackendError:
+            self._drop()
+            raise
+
+    def begin_job(self, settings: JobSettings) -> None:
+        self._write(encode_lw450_job_header(settings))
+
+    def print_label(self, label: Label) -> None:
+        self._write(encode_lw450_label(label))
+
+    def feed(self, short: bool) -> None:
+        self._write(b"\x1bG" if short else b"\x1bE")
+
+    def end_job(self) -> None:
+        pass  # keep the device open for the next status query or job
+
+    def close(self) -> None:
+        self._drop()
 
     def query_status(self) -> EngineState:
-        temp = not self._open
         try:
-            if temp:
-                self.transport.open()
+            self._ensure_open()
         except BackendError as e:
             log.warning("%s", e)
             return EngineState.unreachable()
         try:
-            while self.transport.read(64, 0):  # drop stale status bytes
-                pass
-            # short timeouts: clients (DYMO Connect) drop a printer whose status reply is slow
+            # Short timeouts: clients (DYMO Connect) drop a printer whose status reply is
+            # slow. No "drain" read before ESC A: a reply that came late is read by the
+            # next query instead, so the newest byte of what arrives is the answer.
             self.transport.write(b"\x1bA", timeout=self.status_timeout)
-            b = self.transport.read(1, self.status_timeout)
-            if not b:
-                if not self._status_timeout_warned:
-                    log.warning("LW450 did not answer ESC A within %.1fs - assuming ready", self.status_timeout)
-                    self._status_timeout_warned = True
-                return EngineState()
-            self._status_timeout_warned = False
-            state = EngineState.from_lw450(b[0])
-            log.debug("LW450 status byte 0x%02X -> %s", b[0], state)
-            return state
+            b = self.transport.read(64, self.status_timeout)
         except BackendError as e:
             log.warning("LW450 status query failed: %s", e)
+            self._drop()
             return EngineState.unreachable()
-        finally:
-            if temp:
-                self.transport.close()
+        if not b:
+            if not self._status_timeout_warned:
+                log.warning("LW450 did not answer ESC A within %.1fs - assuming ready", self.status_timeout)
+                self._status_timeout_warned = True
+            return EngineState()
+        self._status_timeout_warned = False
+        state = EngineState.from_lw450(b[-1])
+        log.debug("LW450 status byte 0x%02X -> %s", b[-1], state)
+        return state
 
 
 def lw450_backend(device: str, status_timeout: float = 1.0) -> Lw450Backend:
@@ -420,3 +440,7 @@ class TeeBackend(Backend):
 
     def query_status(self) -> EngineState:
         return self.backends[0].query_status()
+
+    def close(self) -> None:
+        for b in self.backends:
+            b.close()
